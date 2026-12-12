@@ -4,8 +4,11 @@
  * high-pass to the right, off in the middle), then the CUE tap (pre-fader listen, to Mix Bus's CUE bus), then LEVEL
  * (off to +6 dB, 0 dB three-quarters up) and MUTE (a 5 ms fade), then SEND A and SEND B (post-fader taps to the FX
  * buses). The track's own output is never delayed; the taps reach Mix Bus a block or two later (mixshm.h).
- * KNOB 3 picks what the controller's third knob does on this strip: FILTER, or SEND KILL (left cuts both sends with a
- * 5 ms fade, so the effects' tails ring on; right brings them back; the filter is then off).
+ * KNOB 3 picks what the controller's third knob does on this strip (2026-12-13): FILTER, CRUSH (a bit crusher, fewer
+ * bits and a lower sample rate the further right) or BOTH (the filter, and the crusher deeper the further from OFF).
+ * BUTTON 2 picks what the second button does on this strip: CUE, or KILL; KILL CUTS says what a kill cuts: SENDS (both,
+ * with a 5 ms fade, so the effects' tails ring on), FILTER/CRUSH (bypassed with a 5 ms fade: the track plays clean) or
+ * BOTH. A strip saved when KNOB 3 could be SEND KILL comes back with that kill on BUTTON 2.
  *
  * TRACK (1-16) says which controller column it answers to: TRACK 1-8 are columns 1-8 of page 1, on MIDI CH, and TRACK
  * 9-16 the same columns of page 2, on MIDI CH + 1. A new strip takes the lowest TRACK no other strip holds, and the
@@ -16,7 +19,7 @@
  * the strip is on) and the MIDI CH. In its MPC MIXER mode the desk sends each column's fader and MUTE to MPC's own
  * track fader and Track Mute, so the strip leaves LEVEL and MUTE alone (0 dB, never muted) and its sends follow the
  * fader the desk last sent for this TRACK (MPC's fader comes after the strip, so it can't hear it). The desk can also
- * make BUTTON 2 a SEND KILL (on = sends cut) instead of CUE. */
+ * make every strip's BUTTON 2 a KILL (on = cut, as the strip's KILL CUTS says) instead of CUE. */
 #include <math.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -47,10 +50,12 @@ int mpc_engine_changed(void *inst, char *key, int len);
 
 /* the parameters, in VST index order (params.json; append only) */
 enum { P_STATUS, P_TRACK, P_LEVEL, P_MUTE, P_CUE, P_FILTER, P_SEND_A, P_SEND_B, P_MIDI_CH, P_KNOBS, P_KNOB3, P_SEND_KILL,
-       P_N };
+       P_CRUSH, P_BUTTON2, P_KILLS, P_N };
 /* then six readouts, each control's CC for this TRACK: "cc_send_a" .. "cc_cue" */
 static const char *const KEYS[P_N] = {"status", "track", "level", "mute", "cue", "filter", "send_a", "send_b",
-                                      "midi_ch", "knobs", "knob3", "send_kill"};
+                                      "midi_ch", "knobs", "knob3", "send_kill", "crush", "button2", "kills"};
+enum { K3_FILTER, K3_CRUSH, K3_BOTH };            /* KNOB 3 */
+enum { KILL_SENDS, KILL_FX, KILL_BOTH };          /* KILL CUTS */
 /* the controller's six CCs per column, and the parameter each moves */
 static const int CTL_CC[6] = {MIX_CC_SEND_A, MIX_CC_SEND_B, MIX_CC_FILTER, MIX_CC_LEVEL, MIX_CC_MUTE, MIX_CC_CUE};
 static const int CTL_P[6] = {P_SEND_A, P_SEND_B, P_FILTER, P_LEVEL, P_MUTE, P_CUE};
@@ -61,8 +66,10 @@ typedef struct {
     mixshm_t *m;
     uint32_t id;
     int track, mute, cue, midi_ch, knobs;   /* knobs: 0 RELATIVE, 1 ABSOLUTE */
-    int knob3, kill;                      /* knob3: what the third knob is, 0 FILTER, 1 SEND KILL; kill: sends cut */
-    float level, filter, send_a, send_b;
+    int knob3, kill;                      /* knob3: what the third knob is (K3_*); kill: on (what it cuts: kills) */
+    int button2, kills;                   /* button2: the second button is 0 CUE, 1 KILL; kills: KILL_* */
+    int restoring;                        /* a saved state is coming in: no setting moves another */
+    float level, filter, send_a, send_b, crush;
     int slot;                             /* the TRACK slot it holds (0-15), -1 none */
     int col;                              /* the column it follows (0-15: page 2 is 8-15), -1 none (the desk gave it none) */
     int ctl_ch, ctl_col;                  /* the controller channel and the column on its page last read */
@@ -80,6 +87,7 @@ typedef struct {
     float g_level, g_mute, g_cue, g_kill, g_a, g_b, g_fad, wet, lp_g, hp_g;   /* g_fad: MPC MIXER, the sends follow the fader */
     int quiet[MIX_TAPS];                  /* frames of silence written to each tap since it went quiet (mix_write) */
     float lp_oct, hp_oct;                 /* the cutoffs as they glide, log2 Hz */
+    float cwet, g_fx, ph, held[2];        /* the crusher: in the sound, FILTER/CRUSH not killed, rate phase, held samples */
     svf_t lp[2], hp[2];
     int16_t in_buf[2 * MAXF];
     int in_frames;
@@ -176,7 +184,7 @@ static void *e_create(const char *dir) {
     S->level = 75.0f;   /* 0 dB */
     S->midi_ch = 1;
     S->slot = -1;
-    S->g_mute = S->g_kill = 1.0f;
+    S->g_mute = S->g_kill = S->g_fx = 1.0f;
     S->lp_oct = log2f(lp_hz(0));
     S->hp_oct = log2f(hp_hz(0));
     S->lp_g = svf_g(lp_hz(0));
@@ -247,8 +255,21 @@ static void set_one(strip_t *S, const char *key, const char *val) {
     } else if (!strcmp(key, "knobs")) {
         S->knobs = clampi(atoi(val), 0, 1);
         share_prefs(S);
-    } else if (!strcmp(key, "knob3")) S->knob3 = clampi(atoi(val), 0, 1);
+    } else if (!strcmp(key, "knob3")) S->knob3 = clampi(atoi(val), 0, 2);
     else if (!strcmp(key, "send_kill")) S->kill = clampi(atoi(val), 0, 1);
+    else if (!strcmp(key, "crush")) S->crush = clampf(v, 0, 100);
+    else if (!strcmp(key, "kills")) S->kills = clampi(atoi(val), 0, 2);
+    else if (!strcmp(key, "button2")) {
+        S->button2 = clampi(atoi(val), 0, 1);
+        if (S->restoring) return;
+        if (S->button2 && S->cue) {   /* KILL now: no cue left on that the button can't turn off */
+            S->cue = 0;
+            S->changed |= 1u << P_CUE;
+        } else if (!S->button2 && !S->D.kill && S->kill) {   /* CUE again: nor a kill */
+            S->kill = 0;
+            S->changed |= 1u << P_SEND_KILL;
+        }
+    }
 }
 
 static void e_set_param(void *inst, const char *key, const char *val) {
@@ -258,6 +279,8 @@ static void e_set_param(void *inst, const char *key, const char *val) {
         return;
     }
     char kv[64];   /* "track=3;level=75.00;..." */
+    int has_button2 = 0;
+    S->restoring = 1;
     for (const char *s = val; *s;) {
         size_t n = strcspn(s, ";");
         if (n && n < sizeof kv) {
@@ -266,11 +289,18 @@ static void e_set_param(void *inst, const char *key, const char *val) {
             char *eq = strchr(kv, '=');
             if (eq) {
                 *eq++ = 0;
+                has_button2 |= !strcmp(kv, "button2");
                 set_one(S, kv, eq);
             }
         }
         s += n;
         if (*s) s++;
+    }
+    S->restoring = 0;
+    if (!has_button2 && S->knob3 == 1) {   /* saved before 2026-12-13, KNOB 3 = SEND KILL: the kill is BUTTON 2's now */
+        S->knob3 = K3_FILTER;
+        S->button2 = 1;
+        S->kills = KILL_SENDS;
     }
 }
 
@@ -283,17 +313,29 @@ static int status(const strip_t *S, char *buf, int len) {   /* MPC shows it whol
     if (S->D.on) {   /* the desk numbers its columns 1-16 */
         if (!n) return snprintf(buf, len, "DESK COLUMN %d, CH %d: NO CONTROLLER", S->col + 1, ch);
         if (S->D.mpc) return snprintf(buf, len, "DESK COLUMN %d, LEVEL + MUTE ON MPC", S->col + 1);
+        if (S->D.kill && !S->button2) return snprintf(buf, len, "DESK COLUMN %d ON CH %d: DESK SAYS KILL", S->col + 1, ch);
         return snprintf(buf, len, "DESK COLUMN %d ON CH %d", S->col + 1, ch);
     }
     if (!n) return snprintf(buf, len, "COLUMN %d, CH %d: NO CONTROLLER", S->col % 8 + 1, ch);
     return snprintf(buf, len, "COLUMN %d ON CH %d", S->col % 8 + 1, ch);
 }
 
-static int filter_text(float f, char *buf, int len) {
+/* CRUSH 0-100: 16 bits down to 3, and the sample rate held for 1 to 25 samples (44.1 down to 1.8 kHz) */
+static float crush_bits(float c) { return 16.0f - 13.0f * c / 100.0f; }
+static float crush_hold(float c) { return 1.0f + 24.0f * (c / 100.0f) * (c / 100.0f); }
+
+static int filter_text(float f, int both, char *buf, int len) {   /* both: KNOB 3 = BOTH, the crusher comes with it */
     if (fabsf(f) < 1.0f) return snprintf(buf, len, "OFF");
     float hz = f < 0 ? lp_hz(f) : hp_hz(f);
-    if (hz >= 1000.0f) return snprintf(buf, len, "%s %.1f kHz", f < 0 ? "LP" : "HP", hz / 1000.0f);
-    return snprintf(buf, len, "%s %d Hz", f < 0 ? "LP" : "HP", (int)(hz + 0.5f));
+    char bits[16] = "";
+    if (both) snprintf(bits, sizeof bits, " + %d BIT", (int)(crush_bits(fabsf(f)) + 0.5f));
+    if (hz >= 1000.0f) return snprintf(buf, len, "%s %.1f kHz%s", f < 0 ? "LP" : "HP", hz / 1000.0f, bits);
+    return snprintf(buf, len, "%s %d Hz%s", f < 0 ? "LP" : "HP", (int)(hz + 0.5f), bits);
+}
+
+static int crush_text(float c, char *buf, int len) {
+    if (c < 1.0f) return snprintf(buf, len, "OFF");
+    return snprintf(buf, len, "%d BIT %.1f kHz", (int)(crush_bits(c) + 0.5f), 44.1f / crush_hold(c));
 }
 
 static int e_get_param(void *inst, const char *key, char *buf, int len) {
@@ -310,18 +352,23 @@ static int e_get_param(void *inst, const char *key, char *buf, int len) {
     if (!strcmp(key, "knobs")) return snprintf(buf, len, "%d", S->knobs);
     if (!strcmp(key, "knob3")) return snprintf(buf, len, "%d", S->knob3);
     if (!strcmp(key, "send_kill")) return snprintf(buf, len, "%d", S->kill);
+    if (!strcmp(key, "crush")) return snprintf(buf, len, "%.2f", S->crush);
+    if (!strcmp(key, "button2")) return snprintf(buf, len, "%d", S->button2);
+    if (!strcmp(key, "kills")) return snprintf(buf, len, "%d", S->kills);
+    if (!strcmp(key, "crush_display")) return crush_text(S->crush, buf, len);
     if (!strcmp(key, "level_display")) return mix_db_text(mix_level_db(S->level), buf, len);
     if (!strcmp(key, "send_a_display")) return mix_db_text(mix_send_db(S->send_a), buf, len);
     if (!strcmp(key, "send_b_display")) return mix_db_text(mix_send_db(S->send_b), buf, len);
-    if (!strcmp(key, "filter_display")) return filter_text(S->filter, buf, len);
+    if (!strcmp(key, "filter_display")) return filter_text(S->filter, S->knob3 == K3_BOTH, buf, len);
     if (!strncmp(key, "cc_", 3))
         for (int k = 0; k < 6; k++)
             if (!strcmp(key + 3, KEYS[CTL_P[k]]))
                 return S->col < 0 ? snprintf(buf, len, "-") : snprintf(buf, len, "CC %d", CTL_CC[k] + S->col % 8);
     if (!strcmp(key, "state"))
         return snprintf(buf, len, "track=%d;level=%.2f;mute=%d;cue=%d;filter=%.2f;send_a=%.2f;send_b=%.2f;midi_ch=%d;"
-                        "knobs=%d;knob3=%d;send_kill=%d;", S->track, S->level, S->mute, S->cue, S->filter, S->send_a,
-                        S->send_b, S->midi_ch, S->knobs, S->knob3, S->kill);
+                        "knobs=%d;knob3=%d;send_kill=%d;crush=%.2f;button2=%d;kills=%d;", S->track, S->level, S->mute,
+                        S->cue, S->filter, S->send_a, S->send_b, S->midi_ch, S->knobs, S->knob3, S->kill, S->crush,
+                        S->button2, S->kills);
     return 0;
 }
 
@@ -378,9 +425,9 @@ static void read_controller(strip_t *S) {
         int v = S->m->cc_val[ch][cc];
         int32_t r = MIX_LOAD(S->m->cc_rel[ch][cc]), d = r - S->rel[k];
         S->rel[k] = r;
-        int p = CTL_P[k] == P_FILTER && S->knob3 ? P_SEND_KILL : CTL_P[k];   /* the third knob: FILTER or SEND KILL */
+        int p = CTL_P[k] == P_FILTER && S->knob3 == K3_CRUSH ? P_CRUSH : CTL_P[k];   /* the third knob (BOTH: FILTER) */
         if ((p == P_LEVEL || p == P_MUTE) && S->D.mpc) continue;   /* MPC MIXER: the desk sends them to MPC */
-        if (p == P_CUE && S->D.kill) {                              /* BUTTON 2 = SEND KILL: on cuts the sends */
+        if (p == P_CUE && (S->button2 || S->D.kill)) {              /* BUTTON 2 = KILL (here or on the desk): on cuts */
             S->kill = v >= 64;
             S->changed |= 1u << P_SEND_KILL;
             continue;
@@ -389,7 +436,7 @@ static void read_controller(strip_t *S) {
         case P_SEND_A: S->send_a = clampf(S->knobs ? v * 100.0f / 127.0f : S->send_a + d * 100.0f / 127.0f, 0, 100); break;
         case P_SEND_B: S->send_b = clampf(S->knobs ? v * 100.0f / 127.0f : S->send_b + d * 100.0f / 127.0f, 0, 100); break;
         case P_FILTER: S->filter = S->knobs ? filter_abs(v) : filter_turn(S, d); break;
-        case P_SEND_KILL: S->kill = S->knobs ? v < 64 : d < 0 ? 1 : d > 0 ? 0 : S->kill; break;   /* left kills */
+        case P_CRUSH: S->crush = clampf(S->knobs ? v * 100.0f / 127.0f : S->crush + d * 100.0f / 127.0f, 0, 100); break;
         case P_LEVEL: S->level = v * 100.0f / 127.0f; break;
         case P_MUTE: S->mute = v >= 64; break;
         case P_CUE: {
@@ -426,9 +473,12 @@ static void shared_tick(strip_t *S, int frames) {
     int was_kill = S->D.kill;
     if (mix_desk_read(m, &S->desk_gen, &S->D)) {   /* the desk came, went or changed: maybe another column */
         ctl_sync(S);
-        if (S->D.kill && !was_kill && S->cue) {   /* BUTTON 2 is SEND KILL now: no cue left on that can't be turned off */
+        if (S->D.kill && !was_kill && S->cue) {   /* BUTTON 2 is KILL now: no cue left on that can't be turned off */
             S->cue = 0;
             S->changed |= 1u << P_CUE;
+        } else if (!S->D.kill && was_kill && !S->button2 && S->kill) {   /* CUE again: nor a kill */
+            S->kill = 0;
+            S->changed |= 1u << P_SEND_KILL;
         }
     }
     read_controller(S);
@@ -462,16 +512,22 @@ static void e_render(void *inst, int16_t *out, int frames) {
         uint8_t f = __atomic_load_n(&S->m->fader[S->track - 1], __ATOMIC_ACQUIRE);
         if (f != MIX_UNKNOWN) fad = mix_gain(mix_level_db((float)(f & 127) * 100.0f / 127.0f));
     }
+    int kill_sends = S->kill && S->kills != KILL_FX, kill_fx = S->kill && S->kills != KILL_SENDS;
     float lvl = mpc ? 1.0f : mix_gain(mix_level_db(S->level)), ga = mix_gain(mix_send_db(S->send_a)),
-          gb = mix_gain(mix_send_db(S->send_b)), filter = S->knob3 ? 0.0f : S->filter;   /* SEND KILL: no filter */
-    float wet = clampf((fabsf(filter) - 1.0f) / 4.0f, 0, 1);
+          gb = mix_gain(mix_send_db(S->send_b)), filter = S->knob3 == K3_CRUSH ? 0.0f : S->filter;   /* CRUSH: no filter */
+    float crush = S->knob3 == K3_CRUSH ? S->crush : S->knob3 == K3_BOTH ? fabsf(S->filter) : 0.0f;
+    float wet = clampf((fabsf(filter) - 1.0f) / 4.0f, 0, 1), cwet = clampf((crush - 1.0f) / 4.0f, 0, 1);
     float lpg = glide(&S->lp_oct, lp_hz(filter)), hpg = glide(&S->hp_oct, hp_hz(filter)), inv = 1.0f / (float)frames;
     float dl = (lvl - S->g_level) * inv, da = (ga - S->g_a) * inv, db = (gb - S->g_b) * inv, dw = (wet - S->wet) * inv,
-          dfad = (fad - S->g_fad) * inv;
+          dfad = (fad - S->g_fad) * inv, dcw = (cwet - S->cwet) * inv;
+    int crushing = cwet > 0.0f || S->cwet > 0.0f;   /* the crusher too runs only while it's in the sound */
+    float q = exp2f(1.0f - crush_bits(crush)), iq = 1.0f / q, hold = crush_hold(crush);
+    if (crushing && S->cwet <= 0.0f) S->ph = hold - 1.0f;   /* coming in: hold a fresh sample at once */
+    float fx_to = kill_fx ? 0.0f : 1.0f;
     float mute_to = S->mute && !mpc ? 0.0f : 1.0f, cue_to = S->cue ? 1.0f : 0.0f;
     int filt = wet > 0.0f || S->wet > 0.0f;   /* the filter runs only while it's in the sound */
-    float kill_to = S->kill ? 0.0f : 1.0f;
-    int sends = !S->kill || S->g_kill > 0.0f;
+    float kill_to = kill_sends ? 0.0f : 1.0f;
+    int sends = !kill_sends || S->g_kill > 0.0f;
     int tap_cue = S->cue || S->g_cue > 0.0f, tap_a = sends && (ga > 0.0f || S->g_a > 0.0f),
         tap_b = sends && (gb > 0.0f || S->g_b > 0.0f);
     /* the filters' coefficients at the block's start and end, in between a straight line: no division per sample */
@@ -486,14 +542,25 @@ static void e_render(void *inst, int16_t *out, int frames) {
         if (S->g_mute != mute_to) S->g_mute = mute_to > S->g_mute ? fminf(mute_to, S->g_mute + MUTE_STEP) : fmaxf(mute_to, S->g_mute - MUTE_STEP);
         if (S->g_cue != cue_to) S->g_cue = cue_to > S->g_cue ? fminf(cue_to, S->g_cue + MUTE_STEP) : fmaxf(cue_to, S->g_cue - MUTE_STEP);
         if (S->g_kill != kill_to) S->g_kill = kill_to > S->g_kill ? fminf(kill_to, S->g_kill + MUTE_STEP) : fmaxf(kill_to, S->g_kill - MUTE_STEP);
+        if (S->g_fx != fx_to) S->g_fx = fx_to > S->g_fx ? fminf(fx_to, S->g_fx + MUTE_STEP) : fmaxf(fx_to, S->g_fx - MUTE_STEP);
         float post = S->g_level * S->g_mute, send = post * S->g_kill * S->g_fad;
+        int take = 0;   /* the crusher holds a new sample */
+        if (crushing) {
+            S->cwet += dcw;
+            if ((S->ph += 1.0f) >= hold) S->ph -= hold, take = 1;
+        }
         if (filt) {
             S->wet += dw;
             lc.a1 += ld.a1, lc.a2 += ld.a2, lc.a3 += ld.a3, hc.a1 += hd.a1, hc.a2 += hd.a2, hc.a3 += hd.a3;
         }
         for (int c = 0; c < 2; c++) {
-            float y = thru ? S->in_buf[2 * i + c] / 32768.0f : 0.0f;
+            float x = thru ? S->in_buf[2 * i + c] / 32768.0f : 0.0f, y = x;
             if (filt) y += S->wet * (svf_run(&S->hp[c], svf_run(&S->lp[c], y, &lc, 0), &hc, 1) - y);
+            if (crushing) {
+                if (take) S->held[c] = q * floorf(y * iq + 0.5f);
+                y += S->cwet * (S->held[c] - y);
+            }
+            if (filt || crushing) y = x + S->g_fx * (y - x);   /* KILL on FILTER/CRUSH: the clean sound */
             float o = y * post, os = y * send;
             cue[2 * i + c] = y * S->g_cue;
             sa[2 * i + c] = os * S->g_a;
@@ -501,7 +568,8 @@ static void e_render(void *inst, int16_t *out, int frames) {
             out[2 * i + c] = out_sample(o);
         }
     }
-    S->g_level = lvl, S->g_a = ga, S->g_b = gb, S->g_fad = fad, S->wet = wet, S->lp_g = lpg, S->hp_g = hpg;   /* no drift */
+    S->g_level = lvl, S->g_a = ga, S->g_b = gb, S->g_fad = fad, S->wet = wet, S->cwet = cwet, S->lp_g = lpg, S->hp_g = hpg;
+    if (!crushing) S->held[0] = S->held[1] = 0.0f;
     for (int c = 0; c < 2; c++) {
         svf_flush(&S->lp[c]);
         svf_flush(&S->hp[c]);
@@ -516,7 +584,7 @@ static void e_render(void *inst, int16_t *out, int frames) {
         T->send_b_db = mix_send_db(S->send_b);
         MIX_STORE(T->col, (uint32_t)(S->col + 1));
         MIX_STORE(T->flags, (S->mute && !mpc ? MIX_F_MUTE : 0u) | (S->cue ? MIX_F_CUE : 0u) | (S->kill ? MIX_F_KILL : 0u) |
-                            (S->send_a > 0 && !S->kill ? MIX_F_SEND_A : 0u) | (S->send_b > 0 && !S->kill ? MIX_F_SEND_B : 0u));
+                            (S->send_a > 0 && !kill_sends ? MIX_F_SEND_A : 0u) | (S->send_b > 0 && !kill_sends ? MIX_F_SEND_B : 0u));
     }
 }
 

@@ -165,18 +165,48 @@
    "name": "KNOB 3",
    "options": [
     "FILTER",
-    "SEND KILL"
+    "CRUSH",
+    "BOTH"
    ],
-   "default": "FILTER"
+   "default": "FILTER",
+   "refresh_display": true
   },
   {
    "key": "send_kill",
-   "name": "SEND KILL",
+   "name": "KILL",
    "options": [
     "OFF",
     "ON"
    ],
    "default": "OFF"
+  },
+  {
+   "key": "crush",
+   "name": "CRUSH",
+   "min": 0,
+   "max": 100,
+   "default": 0,
+   "dynamic_display": true
+  },
+  {
+   "key": "button2",
+   "name": "BUTTON 2",
+   "options": [
+    "CUE",
+    "KILL"
+   ],
+   "default": "CUE",
+   "refresh_display": true
+  },
+  {
+   "key": "kills",
+   "name": "KILL CUTS",
+   "options": [
+    "SENDS",
+    "FILTER/CRUSH",
+    "BOTH"
+   ],
+   "default": "SENDS"
   }
  ]
 }

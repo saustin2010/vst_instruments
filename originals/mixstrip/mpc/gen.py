@@ -16,7 +16,7 @@ REPO = os.path.dirname(os.path.dirname(ROOT))   # originals/mixstrip -> the repo
 COL = "#3fd3c3"    # the family's colour (Mix Strip and Mix Bus)
 MUTE = "#ff5a4f"   # a lit MUTE
 CUE = "#3cbcff"    # a lit CUE
-KILL = "#ffb02e"   # a lit SEND KILL
+KILL = "#ffb02e"   # a lit KILL
 
 
 def params():
@@ -39,9 +39,14 @@ def params():
         dict(key="track_next", name="TRACK UP", momentary=True, step_of="track", step_delta=1),
         dict(key="midi_ch_prev", name="MIDI CH DOWN", momentary=True, step_of="midi_ch", step_delta=-1),
         dict(key="midi_ch_next", name="MIDI CH UP", momentary=True, step_of="midi_ch", step_delta=1),
-        # 2026-10-25: the third knob can be a send kill instead of the filter, per strip
-        dict(key="knob3", name="KNOB 3", options=["FILTER", "SEND KILL"], default="FILTER"),
-        dict(key="send_kill", name="SEND KILL", options=["OFF", "ON"], default="OFF")]
+        # 2026-10-25: the third knob, per strip (2026-12-13: FILTER, CRUSH or BOTH; it was FILTER or SEND KILL, and
+        # a strip saved like that comes back with its kill on BUTTON 2). BOTH re-words the filter's value: refresh.
+        dict(key="knob3", name="KNOB 3", options=["FILTER", "CRUSH", "BOTH"], default="FILTER", refresh_display=True),
+        dict(key="send_kill", name="KILL", options=["OFF", "ON"], default="OFF"),
+        # 2026-12-13: the bit crusher, and per strip what the second button does and what a kill cuts
+        dict(key="crush", name="CRUSH", min=0, max=100, default=0, **db),
+        dict(key="button2", name="BUTTON 2", options=["CUE", "KILL"], default="CUE", refresh_display=True),   # turns CUE or KILL off
+        dict(key="kills", name="KILL CUTS", options=["SENDS", "FILTER/CRUSH", "BOTH"], default="SENDS")]
 
 
 THEME = """theme_bg=090c0d
@@ -172,26 +177,40 @@ def layout():
     L.append('enum_h cx=204 cy=384 label="" key=knobs sw=150 sh=48 img=%s img_on=%s'
              % (art.seg(0, 150, 48), art.seg(1, 150, 48)))
     html += h_ctext(204, 428, "KNOB 3")
-    L.append('enum_h cx=204 cy=468 label="" key=knob3 sw=150 sh=48 img=%s img_on=%s'
-             % (art.seg(0, 150, 48), art.seg(1, 150, 48)))
+    L.append('enum_h cx=204 cy=468 label="" key=knob3 sw=108 sh=48 img=%s img_on=%s'
+             % (art.seg(0, 108, 48), art.seg(1, 108, 48)))
     html += h_ctext(204, 522, "TRACK 1-8: COLUMNS 1-8 ON MIDI CH", "#627573", 11, 340)
     html += h_ctext(204, 542, "TRACK 9-16: THE SAME ON MIDI CH + 1", "#627573", 11, 340)
 
     # right: the strip, as the controller's column has it
     html += h_box(400, 146, 856, 420, COL)
     for cx, key in ((520, "send_a"), (680, "send_b"), (840, "filter")):
-        L.append('knob cx=%d cy=262 r=46 label="%s" key=%s strip=%s frames=64%s'
-                 % (cx, key.upper().replace("_", " "), key, art.knob(46, COL), " when=knob3:0" if key == "filter" else ""))
+        if key == "filter":   # the third knob, as KNOB 3 says
+            for label, k, when in (("FILTER", "filter", 0), ("CRUSH", "crush", 1), ("FLT + CRUSH", "filter", 2)):
+                L.append('knob cx=%d cy=262 r=46 label="%s" key=%s strip=%s frames=64 when=knob3:%d'
+                         % (cx, label, k, art.knob(46, COL), when))
+        else:
+            L.append('knob cx=%d cy=262 r=46 label="%s" key=%s strip=%s frames=64'
+                     % (cx, key.upper().replace("_", " "), key, art.knob(46, COL)))
         html += h_glass(cx, 392, 112, 30, COL)
         L.append('readout cx=%d cy=392 w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cx, key))
-    L.append('toggle cx=840 cy=262 w=150 h=84 ns=0 label="" key=send_kill img=%s img_on=%s when=knob3:1'   # KNOB 3 = SEND KILL
-             % (art.button("SEND KILL", 0, 150, 84, KILL, 19), art.button("SEND KILL", 1, 150, 84, KILL, 19)))
+    # under the knobs: what the second button does, and what a kill cuts
+    html += h_ctext(505, 436, "BUTTON 2", w=220)
+    L.append('enum_h cx=505 cy=480 label="" key=button2 sw=96 sh=40 img=%s img_on=%s'
+             % (art.seg(0, 96, 40), art.seg(1, 96, 40)))
+    html += h_ctext(790, 436, "KILL CUTS", w=360)
+    L.append('enum_h cx=790 cy=480 label="" key=kills sw=118 sh=40 img=%s img_on=%s'
+             % (art.seg(0, 118, 40), art.seg(1, 118, 40)))
     L.append('slider_v cx=1010 cy=300 w=56 h=250 label="LEVEL" key=level')
     html += h_glass(1010, 518, 112, 30, COL)
     L.append('readout cx=1010 cy=518 w=104 h=26 vs=18 ink=dim box=0 key=cc_level')
-    for cy, key, col in ((232, "mute", MUTE), (402, "cue", CUE)):
-        L.append('toggle cx=1170 cy=%d w=140 h=84 ns=0 label="" key=%s img=%s img_on=%s'
-                 % (cy, key, art.button(key.upper(), 0, 140, 84, col), art.button(key.upper(), 1, 140, 84, col)))
+    for cy, key, col, when in ((232, "mute", MUTE, ""), (402, "cue", CUE, " when=button2:0"),
+                               (402, "send_kill", KILL, " when=button2:1")):   # BUTTON 2: CUE or KILL
+        label = "KILL" if key == "send_kill" else key.upper()
+        L.append('toggle cx=1170 cy=%d w=140 h=84 ns=0 label="" key=%s img=%s img_on=%s%s'
+                 % (cy, key, art.button(label, 0, 140, 84, col), art.button(label, 1, 140, 84, col), when))
+        if key == "send_kill":
+            continue
         html += h_glass(1170, cy + 66, 112, 30, COL)
         L.append('readout cx=1170 cy=%d w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cy + 66, key))
 
@@ -199,11 +218,11 @@ def layout():
     html += h_glass(640, 612, 1220, 52, COL)
     L.append("readout cx=640 cy=612 w=1200 h=46 vs=26 ink=accent box=0 key=status")
     for i, line in enumerate((
-            "LAST IN THE TRACK'S INSERTS. FILTER, THEN CUE (TO A MIX BUS ON CUE), LEVEL AND MUTE, THE SENDS. KNOB 3 = SEND KILL: LEFT CUTS THE SENDS",
+            "LAST IN THE TRACK'S INSERTS. FILTER / CRUSH, THEN CUE (TO A MIX BUS ON CUE), LEVEL AND MUTE, THE SENDS. BUTTON 2 = KILL: CUTS WHAT KILL CUTS SAYS",
             "THE CONTROLLER IS READ DIRECTLY: NO MIDI TRACK NEEDED. KEEP TRACKS OFF ITS CHANNELS AND OFF \"ALL CHANNELS\" FOR IT")):
         html += h_ctext(640, 654 + 22 * i, line, "#8aa09d" if i == 0 else "#627573", 11, 1240)
     art.spec["bgs"].append({"name": "bg_strip", "html": html})
-    L.append('qlinks "STRIP" = level,send_a,send_b,filter,mute,cue,track,midi_ch,knobs,knob3,send_kill')
+    L.append('qlinks "STRIP" = level,send_a,send_b,filter,mute,cue,track,midi_ch,knobs,knob3,send_kill,crush,button2,kills')
     L.append("")
     open(os.path.join(ROOT, "layout.conf"), "w").write("\n".join(L) + "\n")
     open(os.path.join(ROOT, "mixstrip.css"), "w").write(SKIN_CSS)
