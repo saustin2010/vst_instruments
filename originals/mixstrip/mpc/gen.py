@@ -122,6 +122,11 @@ def h_ctext(cx, y, s, c="#a3b8b5", size=13, w=600, weight=600):
             'letter-spacing:.14em;color:%s">%s</div>' % (cx - w // 2, y - 86, w, size, weight, c, s))
 
 
+def h_rtext(right, cy, s, c="#a3b8b5", size=13, w=200, weight=600):   # a label ending at right, centred on cy
+    return ('<div class="t" style="left:%dpx;top:%dpx;width:%dpx;text-align:right;font-size:%dpx;font-weight:%d;'
+            'letter-spacing:.14em;color:%s">%s</div>' % (right - w, cy - size // 2 - 1 - 86, w, size, weight, c, s))
+
+
 def h_glass(cx, cy, w, h, c):   # the dark glass behind a readout
     return ('<div class="a" style="left:%dpx;top:%dpx;width:%dpx;height:%dpx;border-radius:8px;background:#030505;'
             'border:1px solid %s;box-shadow:inset 0 2px 10px #000,0 0 10px %s"></div>'
@@ -167,52 +172,59 @@ def layout():
          THEME, "[tab STRIP]", "art file=images/skin/bg_strip.png x=0 y=86 w=1280 h=628"]
     html = h_panel(8, 94, 1264, 612, COL, "MIX STRIP", "THIS TRACK'S MIXER STRIP, ON A MIDI CONTROLLER")
 
-    # left: which controller column this strip is
-    html += h_box(24, 146, 360, 420, COL)
-    html += h_ctext(204, 160, "TRACK")
-    L.append('stepper cx=204 cy=206 w=300 h=64 label="" key=track label_align=center')
-    html += h_ctext(204, 256, "MIDI CH")
-    L.append('stepper cx=204 cy=296 w=300 h=56 label="" key=midi_ch label_align=center')
-    html += h_ctext(204, 344, "KNOBS")
-    L.append('enum_h cx=204 cy=384 label="" key=knobs sw=150 sh=48 img=%s img_on=%s'
-             % (art.seg(0, 150, 48), art.seg(1, 150, 48)))
-    html += h_ctext(204, 428, "KNOB 3")
-    L.append('enum_h cx=204 cy=468 label="" key=knob3 sw=108 sh=48 img=%s img_on=%s'
-             % (art.seg(0, 108, 48), art.seg(1, 108, 48)))
-    html += h_ctext(204, 522, "TRACK 1-8: COLUMNS 1-8 ON MIDI CH", "#627573", 11, 340)
-    html += h_ctext(204, 542, "TRACK 9-16: THE SAME ON MIDI CH + 1", "#627573", 11, 340)
+    # Four boxes, one per Q-Link column, left to right (2026-12-13, the owner: "the layout and qlink setup is poor"):
+    # 1 the controller column (TRACK, MIDI CH, KNOBS), 2 the knobs, 3 the options (one per line), 4 fader and buttons.
+    # A 4-knob MPC outlines one column at a time: each outline frames its own box and nothing else.
 
-    # right: the strip, as the controller's column has it
-    html += h_box(400, 146, 856, 420, COL)
-    for cx, key in ((520, "send_a"), (680, "send_b"), (840, "filter")):
-        if key == "filter":   # the third knob, as KNOB 3 says
+    # 1: which controller column this strip is
+    html += h_box(24, 146, 340, 420, COL)
+    html += h_ctext(194, 170, "TRACK")
+    L.append('stepper cx=194 cy=216 w=300 h=60 label="" key=track label_align=center')
+    html += h_ctext(194, 280, "MIDI CH")
+    L.append('stepper cx=194 cy=324 w=300 h=56 label="" key=midi_ch label_align=center')
+    html += h_ctext(194, 388, "KNOBS")
+    L.append('enum_h cx=194 cy=432 label="" key=knobs sw=145 sh=48 img=%s img_on=%s'
+             % (art.seg(0, 145, 48), art.seg(1, 145, 48)))
+    html += h_ctext(194, 510, "TRACK 1-8: COLUMNS 1-8 ON MIDI CH", "#627573", 11, 320)
+    html += h_ctext(194, 530, "TRACK 9-16: THE SAME ON MIDI CH + 1", "#627573", 11, 320)
+
+    # 2: the knobs, as the controller's column has them (the third as KNOB 3 says)
+    html += h_box(380, 146, 520, 222, COL)
+    for cx, key in ((480, "send_a"), (640, "send_b"), (800, "filter")):
+        if key == "filter":
             for label, k, when in (("FILTER", "filter", 0), ("CRUSH", "crush", 1), ("FLT + CRUSH", "filter", 2)):
-                L.append('knob cx=%d cy=262 r=46 label="%s" key=%s strip=%s frames=64 when=knob3:%d'
+                L.append('knob cx=%d cy=214 r=46 label="%s" key=%s strip=%s frames=64 when=knob3:%d'
                          % (cx, label, k, art.knob(46, COL), when))
         else:
-            L.append('knob cx=%d cy=262 r=46 label="%s" key=%s strip=%s frames=64'
+            L.append('knob cx=%d cy=214 r=46 label="%s" key=%s strip=%s frames=64'
                      % (cx, key.upper().replace("_", " "), key, art.knob(46, COL)))
-        html += h_glass(cx, 392, 112, 30, COL)
-        L.append('readout cx=%d cy=392 w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cx, key))
-    # under the knobs: what the second button does, and what a kill cuts
-    html += h_ctext(505, 436, "BUTTON 2", w=220)
-    L.append('enum_h cx=505 cy=480 label="" key=button2 sw=96 sh=40 img=%s img_on=%s'
-             % (art.seg(0, 96, 40), art.seg(1, 96, 40)))
-    html += h_ctext(790, 436, "KILL CUTS", w=360)
-    L.append('enum_h cx=790 cy=480 label="" key=kills sw=118 sh=40 img=%s img_on=%s'
-             % (art.seg(0, 118, 40), art.seg(1, 118, 40)))
-    L.append('slider_v cx=1010 cy=300 w=56 h=250 label="LEVEL" key=level')
-    html += h_glass(1010, 518, 112, 30, COL)
-    L.append('readout cx=1010 cy=518 w=104 h=26 vs=18 ink=dim box=0 key=cc_level')
+        html += h_glass(cx, 338, 112, 30, COL)
+        L.append('readout cx=%d cy=338 w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cx, key))
+
+    # 3: the options, one per line, the switches on one grid (a switch's outline keeps 46 px above it for a name:
+    # the heading sits there, so column 3's outline stays clear of the knobs')
+    html += h_box(380, 380, 520, 186, COL)
+    html += h_ctext(640, 394, "THIS STRIP: WHAT KNOB 3 AND BUTTON 2 DO", "#627573", 11, 500)
+    SW = 122
+    for cy, key, title, n in ((448, "knob3", "KNOB 3", 3), (492, "button2", "BUTTON 2", 2), (536, "kills", "KILL CUTS", 3)):
+        html += h_rtext(508, cy, title)
+        L.append('enum_h cx=%d cy=%d label="" key=%s sw=%d sh=36 img=%s img_on=%s'
+                 % (522 + n * SW // 2, cy, key, SW, art.seg(0, SW, 36), art.seg(1, SW, 36)))
+
+    # 4: the fader and the two buttons (the second: CUE or KILL, as BUTTON 2 says)
+    html += h_box(916, 146, 340, 420, COL)
+    L.append('slider_v cx=1000 cy=300 w=56 h=250 label="LEVEL" key=level')
+    html += h_glass(1000, 518, 112, 30, COL)
+    L.append('readout cx=1000 cy=518 w=104 h=26 vs=18 ink=dim box=0 key=cc_level')
     for cy, key, col, when in ((232, "mute", MUTE, ""), (402, "cue", CUE, " when=button2:0"),
-                               (402, "send_kill", KILL, " when=button2:1")):   # BUTTON 2: CUE or KILL
+                               (402, "send_kill", KILL, " when=button2:1")):
         label = "KILL" if key == "send_kill" else key.upper()
-        L.append('toggle cx=1170 cy=%d w=140 h=84 ns=0 label="" key=%s img=%s img_on=%s%s'
+        L.append('toggle cx=1166 cy=%d w=140 h=84 ns=0 label="" key=%s img=%s img_on=%s%s'
                  % (cy, key, art.button(label, 0, 140, 84, col), art.button(label, 1, 140, 84, col), when))
         if key == "send_kill":
             continue
-        html += h_glass(1170, cy + 66, 112, 30, COL)
-        L.append('readout cx=1170 cy=%d w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cy + 66, key))
+        html += h_glass(1166, cy + 66, 112, 30, COL)
+        L.append('readout cx=1166 cy=%d w=104 h=26 vs=18 ink=dim box=0 key=cc_%s' % (cy + 66, key))
 
     # what's going on, then how it fits together
     html += h_glass(640, 612, 1220, 52, COL)
@@ -222,7 +234,7 @@ def layout():
             "THE CONTROLLER IS READ DIRECTLY: NO MIDI TRACK NEEDED. KEEP TRACKS OFF ITS CHANNELS AND OFF \"ALL CHANNELS\" FOR IT")):
         html += h_ctext(640, 654 + 22 * i, line, "#8aa09d" if i == 0 else "#627573", 11, 1240)
     art.spec["bgs"].append({"name": "bg_strip", "html": html})
-    L.append('qlinks "STRIP" = level,send_a,send_b,filter,mute,cue,track,midi_ch,knobs,knob3,send_kill,crush,button2,kills')
+    L.append('qlinks "STRIP" = track,midi_ch,knobs,-,send_a,send_b,filter,crush,knob3,button2,kills,-,level,mute,cue,send_kill')
     L.append("")
     open(os.path.join(ROOT, "layout.conf"), "w").write("\n".join(L) + "\n")
     open(os.path.join(ROOT, "mixstrip.css"), "w").write(SKIN_CSS)

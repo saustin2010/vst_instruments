@@ -91,9 +91,10 @@ only the buses are late (see [Mix Bus](mixbus/)).
 - In the insert effect slots: **[UTIL] Mix Strip** by **Steve A**
 - Files: `/sdcard/vst/mixstrip.so` and its screen in `/sdcard/Synths/Steve A - VST - [UTIL] Mix Strip/`
 - 25 parameters: STATUS (a readout), TRACK, LEVEL, MUTE, CUE, FILTER, SEND A, SEND B, MIDI CH, KNOBS, a CC readout
-  per control, the arrows of the TRACK and MIDI CH steppers, KNOB 3, KILL, CRUSH, BUTTON 2 and KILL CUTS; one page,
-  LEVEL / SEND A / SEND B / FILTER on Q-Link column 1, MUTE / CUE / TRACK / MIDI CH on column 2, KNOBS / KNOB 3 /
-  KILL / CRUSH on column 3, BUTTON 2 / KILL CUTS on column 4
+  per control, the arrows of the TRACK and MIDI CH steppers, KNOB 3, KILL, CRUSH, BUTTON 2 and KILL CUTS; one page
+  of four boxes, one per Q-Link column, left to right: TRACK / MIDI CH / KNOBS on column 1, SEND A / SEND B / FILTER /
+  CRUSH on column 2 (the knobs), KNOB 3 / BUTTON 2 / KILL CUTS on column 3 (the options, one per line), LEVEL / MUTE /
+  CUE / KILL on column 4 (the fader and buttons). On a 4-knob MPC the outline frames one box at a time
 - Install: `./install.sh <mpc-address> mixstrip mixbus mixdesk` from this repo (new plugins: MPC restarts once). Not in
   sd88me's catalogue: Mix Strip, Mix Bus and Mix Desk are the owner's and are installed from this repo only (2026-11-18)
 
@@ -149,6 +150,14 @@ also Mix Bus's), `test/mix_test.c` (strips and buses together).
   OUT, which only copies a block, 3.5 µs). It always runs (a strip has nothing to sleep through).
 
 ## Status
+
+- 2026-12-13, later: the owner: "the new buttons on the mix strip are ok but the layout and qlink setup is poor ...
+  put them on two lines if you need to". The screen is now four boxes, one per Q-Link column (each column's outline
+  overlapped all three others before, `qlink_overlay.py`); KNOB 3, BUTTON 2 and KILL CUTS have a box of their own, one
+  switch per line. Screen only: the parameters and the `.so` are unchanged (252356b1). `tools/build.sh mixstrip`
+  PASSED, `check_skin.py` OK, no two outlines overlap. Installed on the Live II 2026-12-14 (the skin only, no restart;
+  the screen before it kept in `/sdcard/mixstrip-backup-20261213/skin-crushkill`). Re-insert Mix Strip for the new
+  Q-Link map.
 
 - 2026-12-13: the owner: KNOB 3 "filter or crush or filter and crush", and the CUE / KILL switch "on the mix strip,
   it makes more sense to have it there", choosing what a kill cuts ("give me the option to choose what I want"); Mix
