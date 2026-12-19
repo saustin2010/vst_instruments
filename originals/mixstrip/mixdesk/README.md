@@ -29,7 +29,9 @@ MUTE, CUE or KILL and sends.
   - MPC's Track Mute stops a track's notes, so a CUE can't play a track muted this way.
 
 **BUTTON 2**: **CUE** (as before), or **SEND KILL**: every strip's second button cuts its sends (the dry sound plays
-on, the effects' tails ring out). For when your mixer does the cue.
+on, the effects' tails ring out). For when your mixer does the cue. Since 2026-12-13 a kill cuts what each strip's
+**KILL CUTS** says (SENDS unless changed: the sends, as before), and each strip can make its own second button a KILL
+without the desk ([Mix Strip](../)'s BUTTON 2).
 
 **MUTE OUT**: **ON/OFF** sends 127 for muted and 0 for not. **PRESS** sends a press (127 then 0) for every button
 message, if MPC's learned mute flips on each message instead. The desk can't read MPC's mute, so with PRESS the desk's own MUTE display can be wrong.

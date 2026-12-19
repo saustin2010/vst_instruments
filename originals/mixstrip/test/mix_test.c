@@ -249,41 +249,139 @@ int main(void) {
     CHECK(rms(out, N) == 0.0, "a muted strip sends nothing: %g", rms(out, N));
     set(SE, s2, "mute", "0");
 
-    /* ---- KNOB 3 = SEND KILL: the third knob cuts the sends (left kills, right brings them back), the dry stays ---- */
+    /* ---- BUTTON 2 = KILL on the strip (2026-12-13): KILL CUTS the sends, FILTER/CRUSH, or both ---- */
     {
         int16_t fxo[2 * N];
-        set(SE, s2, "knob3", "1");
-        set(SE, s2, "filter", "-100");   /* not used while the third knob is SEND KILL */
+        set(SE, s2, "cue", "1");
         changed_has(s2, "");
-        cc(s2, 1, 50, 63);               /* column 2, third knob, one step left */
+        set(SE, s2, "button2", "1");
+        CHECK(geti(SE, s2, "cue") == 0 && changed_has(s2, "cue"), "BUTTON 2 = KILL turns a cue off, reported");
+        CHECK(!strcmp(gets_(SE, s2, "cc_cue"), "CC 113"), "the kill is on the cue's CC: %s", gets_(SE, s2, "cc_cue"));
+        cc(s2, 1, 113, 127);             /* column 2, second button: on */
         for (int b = 0; b < 6; b++) {
             sine(in, N, 440, 0.5f, &ph);
             SE->process(s2, in, out, N);
             BE->process(fx, zero, fxo, N);
-            if (b >= 2) CHECK(!memcmp(in, out, sizeof in), "block %d: SEND KILL leaves the dry sound (and no filter) alone", b);
+            if (b >= 2) CHECK(!memcmp(in, out, sizeof in), "block %d: a send kill leaves the dry sound alone", b);
         }
-        CHECK(geti(SE, s2, "send_kill") == 1 && geti(SE, s2, "filter") == -100 && changed_has(s2, "send_kill"),
-              "left kills the sends, reported, filter untouched");
+        CHECK(geti(SE, s2, "send_kill") == 1 && geti(SE, s2, "cue") == 0 && changed_has(s2, "send_kill"),
+              "BUTTON 2 kills, reported, no cue");
         CHECK(rms(fxo, N) == 0.0, "killed sends are silent: %g", rms(fxo, N));
         CHECK(!strcmp(gets_(BE, fx, "f2"), "KILL"), "overview shows KILL: %s", gets_(BE, fx, "f2"));
         CHECK(!strcmp(gets_(BE, fx, "status"), "0 OF 2 STRIPS SEND TO FX A"), "fx status: %s", gets_(BE, fx, "status"));
-        cc(s2, 1, 50, 66);               /* right brings them back */
+        cc(s2, 1, 113, 0);               /* off: the sends come back */
         for (int b = 0; b < 6; b++) {
             sine(in, N, 440, 0.5f, &ph);
             SE->process(s2, in, out, N);
             BE->process(fx, zero, fxo, N);
         }
         CHECK(geti(SE, s2, "send_kill") == 0 && fabs(rms(fxo, N) - 0.5 / sqrt(2.0)) < 0.01, "sends back: rms %g", rms(fxo, N));
-        set(SE, s2, "knobs", "1");       /* an absolute knob: below the middle kills */
-        cc(s2, 1, 50, 20);
-        SE->process(s2, in, out, N);
-        CHECK(geti(SE, s2, "send_kill") == 1, "absolute 20 kills");
-        cc(s2, 1, 50, 100);
-        SE->process(s2, in, out, N);
-        CHECK(geti(SE, s2, "send_kill") == 0, "absolute 100 opens");
-        set(SE, s2, "knobs", "0");
-        set(SE, s2, "knob3", "0");
+
+        /* KILL CUTS = FILTER/CRUSH: the track plays clean, the sends carry on */
+        set(SE, s2, "kills", "1");
+        set(SE, s2, "filter", "-100");
+        for (int b = 0; b < 20; b++) SE->process(s2, in, out, N);
+        cc(s2, 1, 113, 127);
+        for (int b = 0; b < 6; b++) {
+            for (int i = 0; i < 2 * N; i++) in[i] = (int16_t)((rand() & 0x7fff) - 0x4000);
+            SE->process(s2, in, out, N);
+            BE->process(fx, zero, fxo, N);
+            if (b >= 2) CHECK(!memcmp(in, out, sizeof in), "block %d: FILTER/CRUSH killed: the clean sound", b);
+        }
+        CHECK(rms(fxo, N) > 0.1, "FILTER/CRUSH kill leaves the sends: %g", rms(fxo, N));
+        CHECK(!strcmp(gets_(BE, fx, "f2"), "SEND A  KILL") || strstr(gets_(BE, fx, "f2"), "KILL"), "overview: %s", gets_(BE, fx, "f2"));
+        /* KILL CUTS = BOTH */
+        set(SE, s2, "kills", "2");
+        for (int b = 0; b < 6; b++) {
+            for (int i = 0; i < 2 * N; i++) in[i] = (int16_t)((rand() & 0x7fff) - 0x4000);
+            SE->process(s2, in, out, N);
+            BE->process(fx, zero, fxo, N);
+            if (b >= 2) CHECK(!memcmp(in, out, sizeof in), "block %d: BOTH killed: the clean sound", b);
+        }
+        CHECK(rms(fxo, N) == 0.0, "BOTH kills the sends too: %g", rms(fxo, N));
+        cc(s2, 1, 113, 0);
         set(SE, s2, "filter", "0");
+        set(SE, s2, "kills", "0");
+        for (int b = 0; b < 40; b++) SE->process(s2, in, out, N);
+
+        /* back to CUE: a kill left on goes off; the button is a cue again */
+        cc(s2, 1, 113, 127);
+        SE->process(s2, in, out, N);
+        changed_has(s2, "");
+        set(SE, s2, "button2", "0");
+        CHECK(geti(SE, s2, "send_kill") == 0 && changed_has(s2, "send_kill"), "BUTTON 2 = CUE turns the kill off");
+        cc(s2, 1, 113, 0);
+        cc(s2, 1, 113, 127);
+        SE->process(s2, in, out, N);
+        CHECK(geti(SE, s2, "cue") == 1 && geti(SE, s2, "send_kill") == 0, "the second button cues again");
+        cc(s2, 1, 113, 0);
+        SE->process(s2, in, out, N);
+        set(SE, s2, "cue", "0");
+    }
+
+    /* ---- KNOB 3 = CRUSH: fewer bits and a held sample rate; 0 passes untouched ---- */
+    {
+        set(SE, s2, "knob3", "1");
+        set(SE, s2, "filter", "-100");   /* not used while the third knob is CRUSH */
+        changed_has(s2, "");
+        for (int k = 0; k < 127; k++) cc(s2, 1, 50, 65);   /* relative: 127 steps right = all the way */
+        for (int b = 0; b < 4; b++) {
+            sine(in, N, 440, 0.5f, &ph);
+            SE->process(s2, in, out, N);
+        }
+        CHECK(getf(SE, s2, "crush") == 100.0f && changed_has(s2, "crush") && getf(SE, s2, "filter") == -100.0f,
+              "the third knob turns CRUSH: %g, filter untouched", getf(SE, s2, "crush"));
+        CHECK(!strcmp(gets_(SE, s2, "crush_display"), "3 BIT 1.8 kHz"), "crush text: %s", gets_(SE, s2, "crush_display"));
+        int steps = 1, runs = 1, offgrid = 0;
+        for (int i = 1; i < N; i++) {
+            if (out[2 * i] != out[2 * i - 2]) runs++;
+            if (out[2 * i] % 8192 && out[2 * i] != 32767) offgrid++;
+        }
+        steps = N / runs;
+        CHECK(!offgrid && steps >= 20, "3 bits (steps of 8192: %d off) held ~25 samples (%d)", offgrid, steps);
+        CHECK(rms(out, N) > 0.25, "crushed but loud: %g", rms(out, N));
+        set(SE, s2, "knobs", "1");       /* absolute */
+        cc(s2, 1, 50, 0);
+        for (int b = 0; b < 4; b++) SE->process(s2, in, out, N);
+        CHECK(getf(SE, s2, "crush") == 0.0f, "absolute 0: %g", getf(SE, s2, "crush"));
+        for (int i = 0; i < 2 * N; i++) in[i] = (int16_t)(rand() & 0xffff);
+        SE->process(s2, in, out, N);
+        CHECK(!memcmp(in, out, sizeof in), "CRUSH 0 (and no filter) passes untouched");
+        set(SE, s2, "knobs", "0");
+
+        /* KNOB 3 = BOTH: the filter, and the crusher deeper the further from OFF */
+        set(SE, s2, "knob3", "2");
+        set(SE, s2, "filter", "-100");
+        for (int b = 0; b < 60; b++) {
+            sine(in, N, 100, 0.5f, &ph);
+            SE->process(s2, in, out, N);
+        }
+        offgrid = 0;
+        for (int i = 0; i < 2 * N; i++) offgrid += out[i] % 8192 && out[i] != 32767;
+        CHECK(!offgrid && rms(out, N) > 0.2, "BOTH at full left: crushed to 3 bits (%d off), rms %g", offgrid, rms(out, N));
+        CHECK(!strcmp(gets_(SE, s2, "filter_display"), "LP 60 Hz + 3 BIT"), "BOTH text: %s", gets_(SE, s2, "filter_display"));
+        set(SE, s2, "filter", "0");
+        for (int b = 0; b < 60; b++) SE->process(s2, in, out, N);
+        for (int i = 0; i < 2 * N; i++) in[i] = (int16_t)(rand() & 0xffff);
+        SE->process(s2, in, out, N);
+        CHECK(!memcmp(in, out, sizeof in), "BOTH at OFF passes untouched");
+        set(SE, s2, "knob3", "0");
+        set(SE, s2, "crush", "0");
+    }
+
+    /* ---- a strip saved when KNOB 3 could be SEND KILL: the kill moves to BUTTON 2 ---- */
+    {
+        void *old = SE->create(NULL);
+        set(SE, old, "state", "track=9;level=75.00;mute=0;cue=0;filter=0.00;send_a=50.00;send_b=0.00;midi_ch=1;knobs=0;"
+                              "knob3=1;send_kill=1;");
+        CHECK(geti(SE, old, "knob3") == 0 && geti(SE, old, "button2") == 1 && geti(SE, old, "kills") == 0 &&
+              geti(SE, old, "send_kill") == 1, "old SEND KILL strip: knob3 %d button2 %d kills %d kill %d",
+              geti(SE, old, "knob3"), geti(SE, old, "button2"), geti(SE, old, "kills"), geti(SE, old, "send_kill"));
+        set(SE, old, "state", "track=9;level=75.00;mute=0;cue=0;filter=0.00;send_a=50.00;send_b=0.00;midi_ch=1;knobs=0;"
+                              "knob3=1;send_kill=1;crush=20.00;button2=0;kills=2;");
+        CHECK(geti(SE, old, "knob3") == 1 && geti(SE, old, "button2") == 0 && geti(SE, old, "kills") == 2 &&
+              geti(SE, old, "send_kill") == 1 && getf(SE, old, "crush") == 20.0f, "a new state comes back as saved");
+        SE->destroy(old);
     }
     set(SE, s2, "send_a", "0");
 

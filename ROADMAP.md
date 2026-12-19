@@ -144,6 +144,12 @@ parameter index, so existing projects keep working.
   - [x] Installed on the Live II (2026-10-25); the owner: "both are working well"
   - [x] Owner's asks, offline (2026-10-25): FILTER detent at OFF ("hard to centre the dial on the controller"); KNOB 3 per
     strip, FILTER or SEND KILL (left cuts both sends, tails ring on). Tests 90 checks PASSED; to install (no restart)
+  - [x] Owner's asks, offline (2026-12-13): KNOB 3 = FILTER, CRUSH or BOTH; BUTTON 2 = CUE or KILL per strip; KILL CUTS =
+    SENDS, FILTER/CRUSH or BOTH (an old SEND KILL strip's kill moves to BUTTON 2); Mix Desk unchanged. 151 checks PASSED
+  - [x] Installed on the Live II (2026-12-13, no restart; backup `/sdcard/mixstrip-backup-20261213`)
+  - [x] Screen redone the same day: four boxes, one per Q-Link column; the options one per line (owner: "layout and
+    qlink setup is poor")
+  - [ ] Try CRUSH, BOTH and BUTTON 2 = KILL (each KILL CUTS) from the controller (re-insert for the new Q-Link map)
   - [ ] Device checks: the listener finds the controller (STATUS), moves reach the strips, they record as automation,
     CUE on a Mix Bus routed to the headphones' output, FX A into an effect, MPC doesn't list the plugin's port, CPU
     with 8 strips
